@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Transcribe test page</title>
+<style>
+  body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; }
+  label, button { display: block; margin: .6rem 0; }
+  button { padding: .5rem 1rem; }
+  #rec { color: #c00; font-weight: bold; }
+  #err { color: #c00; }
+  #out { white-space: pre-wrap; border: 1px solid #ccc; padding: .6rem; min-height: 3rem; }
+</style>
+</head>
+<body>
+<h1>Transcribe test (dev only)</h1>
+<label>Language
+  <select id="lang"><option>en</option><option>ja</option><option>hi</option></select>
+</label>
+<label>API key (optional)
+  <input id="key" type="password" autocomplete="off">
+</label>
+<button id="start">Start recording</button>
+<button id="stop" disabled>Stop and transcribe</button>
+<p id="rec" hidden>Recording... <span id="len">0:00</span></p>
+<p id="status"></p>
+<p id="err"></p>
+<h3>Transcript</h3>
+<div id="out"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let recorder, stream, chunks = [], timer, startedAt;
+
+const ERRORS = {
+  400: 'Bad request: no audio or invalid language (400).',
+  401: 'Unauthorized: missing or wrong API key (401).',
+  413: 'Audio file too large (413).',
+  502: 'Transcription service failed (502).',
+  504: 'Transcription timed out (504).',
+};
+
+function setRecording(on) {
+  $('start').disabled = on;
+  $('stop').disabled = !on;
+  $('rec').hidden = !on;
+}
+
+$('start').onclick = async () => {
+  $('err').textContent = '';
+  $('out').textContent = '';
+  $('status').textContent = '';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    $('err').textContent = 'Microphone blocked or unavailable. Allow microphone access and try again.';
+    return;
+  }
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = send;
+  recorder.start();
+  startedAt = Date.now();
+  $('len').textContent = '0:00';
+  timer = setInterval(() => {
+    const s = Math.floor((Date.now() - startedAt) / 1000);
+    $('len').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }, 250);
+  setRecording(true);
+};
+
+$('stop').onclick = () => {
+  clearInterval(timer);
+  setRecording(false);
+  recorder.stop();
+  stream.getTracks().forEach((t) => t.stop());
+};
+
+async function send() {
+  const blob = new Blob(chunks, { type: recorder.mimeType });
+  chunks = [];
+  if (!blob.size) { $('err').textContent = 'Nothing was recorded.'; return; }
+  const form = new FormData();
+  form.append('language', $('lang').value); // language BEFORE audio
+  form.append('audio', blob, 'recording');
+  const headers = {};
+  if ($('key').value) headers['x-api-key'] = $('key').value;
+  $('status').textContent = 'Transcribing...';
+  try {
+    const res = await fetch('/transcribe', { method: 'POST', headers, body: form });
+    if (!res.ok) {
+      $('err').textContent = ERRORS[res.status] || 'Unexpected error (' + res.status + ').';
+    } else {
+      $('out').textContent = (await res.json()).text;
+    }
+  } catch {
+    $('err').textContent = 'Could not reach the server.';
+  }
+  $('status').textContent = '';
+}
+</script>
+</body>
+</html>
