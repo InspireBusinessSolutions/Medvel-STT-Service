@@ -1,0 +1,16 @@
+# Deploys the STT service as one Netlify Function. Set ELEVENLABS_API_KEY and
+# PROJECT_KEYS (and optionally the other variables in .env.example) in the
+# Netlify site's environment variables, scoped to Functions.
+
+[build]
+  command = "npm ci --omit=dev"
+  # Only robots.txt is published: keeps source files from being served.
+  publish = "public"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions.stt]
+  # Read only when ENABLE_TEST_PAGE=true.
+  included_files = ["test.html"]
