@@ -1,0 +1,64 @@
+name: Deploy to Netlify (production)
+
+# Same approach as medvel-ai: Netlify's own git builds are blocked on the Free
+# plan when the latest commit is by someone outside the Netlify team, so this
+# workflow deploys with the Netlify CLI instead.
+#
+# Required repository secrets:
+#   NETLIFY_AUTH_TOKEN    - Netlify personal access token (site owner)
+#   NETLIFY_STT_SITE_ID   - the STT site's ID (Site configuration > Site details)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netlify-stt-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check secrets
+        id: secrets
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_STT_SITE_ID: ${{ secrets.NETLIFY_STT_SITE_ID }}
+        run: |
+          if [ -z "$NETLIFY_AUTH_TOKEN" ] || [ -z "$NETLIFY_STT_SITE_ID" ]; then
+            echo "::warning::NETLIFY_AUTH_TOKEN or NETLIFY_STT_SITE_ID secret is not set; skipping deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.secrets.outputs.ready == 'true'
+        run: npm ci --omit=dev
+
+      - name: Deploy to Netlify
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_STT_SITE_ID }}
+        run: >
+          npx --yes netlify-cli@26.2.0 deploy --prod
+          --site "$NETLIFY_SITE_ID"
+          --dir public
+          --functions netlify/functions
+          --message "GitHub Actions: ${GITHUB_SHA::7}"
